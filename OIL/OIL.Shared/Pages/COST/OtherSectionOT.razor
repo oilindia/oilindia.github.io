@@ -404,12 +404,16 @@
             </tbody>
         </table>
 
-        <div class="charts-container">
-            <div class="chart-box">
+        <div class="charts-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-top: 20px;">
+            <div class="chart-box" style="height: 350px;">
                 <canvas id="reasonChart"></canvas>
             </div>
-            <div class="chart-box">
+            <div class="chart-box" style="height: 350px;">
                 <canvas id="topEmployeeChart"></canvas>
+            </div>
+            <!-- ADD THIS NEW CHART BOX -->
+            <div class="chart-box" style="height: 350px;">
+                <canvas id="sectionChart"></canvas>
             </div>
         </div>
     </div>
@@ -422,6 +426,8 @@
 
     private List<DateTime> GridDates = new();
     private List<Employee> Employees = new();
+    private List<Employee> AllEmployees = new();
+
     private List<OTEntry> AllEntries = new();
 
     private Dictionary<string, OTEntry> GridState = new();
@@ -468,6 +474,11 @@
         GridDates.Clear();
         GridState.Clear();
 
+
+        // Fetch all employees for global analytics and section charts
+        var allEmpResponse = await SupabaseClient.From<Employee>().Select("*").Get();
+        AllEmployees = allEmpResponse.Models;
+
         for (var dt = StartDate.Date; dt <= EndDate.Date; dt = dt.AddDays(1))
         {
             GridDates.Add(dt);
@@ -480,6 +491,10 @@
         }
         var empResponse = await empQuery.Get();
         Employees = empResponse.Models;
+
+
+
+
 
         var entryResponse = await SupabaseClient.From<OTEntry>()
             .Where(x => x.Date >= StartDate.Date && x.Date <= EndDate.Date)
@@ -665,16 +680,16 @@
     private void CalculateTop20()
     {
         Top20Employees = AllEntries
-            .GroupBy(e => e.EmployeeId)
-            .Select(g => new EmployeeStat
-            {
-                Name = Employees.FirstOrDefault(emp => emp.Id == g.Key)?.Name ?? "Unknown",
-                TotalHours = Math.Round(g.Sum(e => e.Hours), 1),
-                TotalDays = g.Count(e => e.Hours > 0)
-            })
-            .OrderByDescending(x => x.TotalHours)
-            .Take(20)
-            .ToList();
+        .GroupBy(e => e.EmployeeId)
+        .Select(g => new EmployeeStat
+        {
+            Name = AllEmployees.FirstOrDefault(emp => emp.Id == g.Key)?.Name ?? "Unknown", // Use AllEmployees here
+            TotalHours = Math.Round(g.Sum(e => e.Hours), 1),
+            TotalDays = g.Count(e => e.Hours > 0)
+        })
+        .OrderByDescending(x => x.TotalHours)
+        .Take(20)
+        .ToList();
     }
 
     private async Task RenderCharts()
@@ -685,43 +700,74 @@
             .Select(g => new { Reason = g.Key, Count = g.Count() })
             .ToList();
 
+        // ADD: Aggregate total OT hours by Section
+        var sectionStats = AllEntries
+            .Where(e => e.Hours > 0)
+            .GroupBy(e =>
+            {
+                var emp = AllEmployees.FirstOrDefault(x => x.Id == e.EmployeeId);
+                return string.IsNullOrWhiteSpace(emp?.Section) ? "Unassigned" : emp.Section;
+            })
+            .Select(g => new { Section = g.Key, TotalHours = Math.Round(g.Sum(e => e.Hours), 1) })
+            .ToList();
+
         var topEmpLabels = Top20Employees.Select(e => e.Name).ToArray();
         var topEmpData = Top20Employees.Select(e => e.TotalHours).ToArray();
         var reasonLabels = reasonCounts.Select(r => r.Reason).ToArray();
         var reasonData = reasonCounts.Select(r => r.Count).ToArray();
 
+        // ADD: Extract section labels and data arrays
+        var sectionLabels = sectionStats.Select(s => s.Section).ToArray();
+        var sectionData = sectionStats.Select(s => s.TotalHours).ToArray();
+
         var jsCode = $@"
-            if(window.reasonChartInstance) window.reasonChartInstance.destroy();
-            if(window.topEmpChartInstance) window.topEmpChartInstance.destroy();
+        if(window.reasonChartInstance) window.reasonChartInstance.destroy();
+        if(window.topEmpChartInstance) window.topEmpChartInstance.destroy();
+        if(window.sectionChartInstance) window.sectionChartInstance.destroy(); // ADD
 
-            var ctx1 = document.getElementById('reasonChart').getContext('2d');
-            window.reasonChartInstance = new Chart(ctx1, {{
-                type: 'pie',
-                data: {{
-                    labels: {System.Text.Json.JsonSerializer.Serialize(reasonLabels)},
-                    datasets: [{{ data: {System.Text.Json.JsonSerializer.Serialize(reasonData)}, backgroundColor: ['#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF'] }}]
-                }},
-                options: {{ 
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {{ title: {{ display: true, text: 'OT Reasons Breakdown' }} }} 
-                }}
-            }});
+        var ctx1 = document.getElementById('reasonChart').getContext('2d');
+        window.reasonChartInstance = new Chart(ctx1, {{
+            type: 'pie',
+            data: {{
+                labels: {System.Text.Json.JsonSerializer.Serialize(reasonLabels)},
+                datasets: [{{ data: {System.Text.Json.JsonSerializer.Serialize(reasonData)}, backgroundColor: ['#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF'] }}]
+            }},
+            options: {{ 
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {{ title: {{ display: true, text: 'OT Reasons Breakdown' }} }} 
+            }}
+        }});
 
-            var ctx2 = document.getElementById('topEmployeeChart').getContext('2d');
-            window.topEmpChartInstance = new Chart(ctx2, {{
-                type: 'bar',
-                data: {{
-                    labels: {System.Text.Json.JsonSerializer.Serialize(topEmpLabels)},
-                    datasets: [{{ label: 'Total OT Hours', data: {System.Text.Json.JsonSerializer.Serialize(topEmpData)}, backgroundColor: '#36A2EB' }}]
-                }},
-                options: {{ 
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {{ title: {{ display: true, text: 'Top 20 Employees by OT Hours' }} }} 
-                }}
-            }});
-        ";
+        var ctx2 = document.getElementById('topEmployeeChart').getContext('2d');
+        window.topEmpChartInstance = new Chart(ctx2, {{
+            type: 'bar',
+            data: {{
+                labels: {System.Text.Json.JsonSerializer.Serialize(topEmpLabels)},
+                datasets: [{{ label: 'Total OT Hours', data: {System.Text.Json.JsonSerializer.Serialize(topEmpData)}, backgroundColor: '#36A2EB' }}]
+            }},
+            options: {{ 
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {{ title: {{ display: true, text: 'Top 20 Employees by OT Hours' }} }} 
+            }}
+        }});
+
+        // ADD: Section-wise Bar Chart Initialization
+        var ctx3 = document.getElementById('sectionChart').getContext('2d');
+        window.sectionChartInstance = new Chart(ctx3, {{
+            type: 'bar',
+            data: {{
+                labels: {System.Text.Json.JsonSerializer.Serialize(sectionLabels)},
+                datasets: [{{ label: 'Total OT Hours', data: {System.Text.Json.JsonSerializer.Serialize(sectionData)}, backgroundColor: '#FFCE56' }}]
+            }},
+            options: {{ 
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {{ title: {{ display: true, text: 'OT Hours by Section / Department' }} }} 
+            }}
+        }});
+    ";
 
         await JS.InvokeVoidAsync("eval", jsCode);
     }
