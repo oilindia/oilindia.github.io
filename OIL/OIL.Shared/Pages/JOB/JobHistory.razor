@@ -363,13 +363,18 @@
         public string PmWorkStatus { get; set; }
 
         public string PmRemarks { get; set; }
+
+        public DateTime? JobCreatedAt { get; set; }
     }
 
     #endregion
 
     private bool _loading = false;
 
-    private DateTime? _fromDate = DateTime.Today.AddDays(-30);
+    //private DateTime? _fromDate = null;
+    //private DateTime? _toDate = null;
+
+    private DateTime? _fromDate = DateTime.Today.AddDays(-7);
 
     private DateTime? _toDate = DateTime.Today;
 
@@ -410,176 +415,316 @@
     }
 
     private async Task LoadJobHistory()
+{
+    try
     {
-        try
+        _loading = true;
+        _jobHistory.Clear();
+
+        // 1. Filter job_assignments on Supabase by date range so we don't fetch all rows
+        var assignmentQuery = SupabaseClient
+            .From<JobAssignment>()
+            .Order("created_at", Supabase.Postgrest.Constants.Ordering.Descending);
+
+        if (_fromDate.HasValue)
         {
-            _loading = true;
+            var fromUtc = DateTime.SpecifyKind(_fromDate.Value.Date, DateTimeKind.Utc);
+            assignmentQuery = assignmentQuery.Filter("created_at", Supabase.Postgrest.Constants.Operator.GreaterThanOrEqual, fromUtc.ToString("o"));
+        }
 
-            _jobHistory.Clear();
+        if (_toDate.HasValue)
+        {
+            var toUtc = DateTime.SpecifyKind(_toDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+            assignmentQuery = assignmentQuery.Filter("created_at", Supabase.Postgrest.Constants.Operator.LessThanOrEqual, toUtc.ToString("o"));
+        }
 
-            // JOB ASSIGNMENTS
-            var assignmentRes = await SupabaseClient
-                .From<JobAssignment>()
-                .Get();
+        var assignmentRes = await assignmentQuery.Get();
+        var assignments = assignmentRes?.Models ?? new();
 
-            var assignments = assignmentRes.Models;
+        if (!assignments.Any())
+            return;
 
-            // JOBS
-            var jobRes = await SupabaseClient
-                .From<Job>()
-                .Get();
+        // 2. Collect only the unique Job IDs referenced in these assignments
+        var neededJobIds = assignments
+            .Where(a => a.JobIds != null)
+            .SelectMany(a => a.JobIds)
+            .Distinct()
+            .Select(id => id.ToString())
+            .ToList();
 
-            var jobs = jobRes.Models;
+        if (!neededJobIds.Any())
+            return;
 
-            // LOCATIONS
-            var locationRes = await SupabaseClient
-                .From<Location>()
-                .Get();
+        // 3. Fetch ONLY the matching jobs (avoids the 1,000-row truncation that caused "Unknown Job")
+        var jobRes = await SupabaseClient
+            .From<Job>()
+            .Filter("id", Supabase.Postgrest.Constants.Operator.In, neededJobIds)
+            .Get();
 
-            var locations = locationRes.Models;
+        var pmRes = await SupabaseClient
+            .From<PmReport>()
+            .Filter("job_id", Supabase.Postgrest.Constants.Operator.In, neededJobIds)
+            .Get();
 
-            // ENGINEERS
-            var engineerRes = await SupabaseClient
-                .From<Engineer>()
-                .Get();
+        var locationRes = await SupabaseClient.From<Location>().Get();
+        var engineerRes = await SupabaseClient.From<Engineer>().Get();
+        var driverRes = await SupabaseClient.From<Driver>().Get();
 
-            var engineers = engineerRes.Models;
+        var jobs = jobRes?.Models ?? new();
+        var pmReports = pmRes?.Models ?? new();
+        var locations = locationRes?.Models ?? new();
+        var engineers = engineerRes?.Models ?? new();
+        var drivers = driverRes?.Models ?? new();
 
-            // DRIVERS
-            var driverRes = await SupabaseClient
-                .From<Driver>()
-                .Get();
+        var jobDict = jobs.GroupBy(j => j.Id).ToDictionary(g => g.Key, g => g.First());
+        var locationDict = locations.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
+        var driverDict = drivers.GroupBy(d => d.Id).ToDictionary(g => g.Key, g => g.First());
+        var engineerDict = engineers.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
+        var pmDict = pmReports.GroupBy(p => p.JobId).ToDictionary(g => g.Key, g => g.First());
 
-            var drivers = driverRes.Models;
+        foreach (var assignment in assignments)
+        {
+            if (assignment.JobIds == null || !assignment.JobIds.Any())
+                continue;
 
-            // PM REPORTS
-            var pmRes = await SupabaseClient
-                .From<PmReport>()
-                .Get();
-
-            var pmReports = pmRes.Models;
-
-            foreach (var assignment in assignments)
+            foreach (var jobId in assignment.JobIds)
             {
-                if (_fromDate.HasValue &&
-                    assignment.CreatedAt.HasValue &&
-                    assignment.CreatedAt.Value.Date < _fromDate.Value.Date)
+                // Skip if the job doesn't exist in `jobs` (prevents "Unknown Job" rows)
+                if (!jobDict.TryGetValue(jobId, out var foundJob))
                     continue;
 
-                if (_toDate.HasValue &&
-                    assignment.CreatedAt.HasValue &&
-                    assignment.CreatedAt.Value.Date > _toDate.Value.Date)
-                    continue;
+                Location foundLocation = null;
+                if (foundJob.LocationId.HasValue)
+                    locationDict.TryGetValue(foundJob.LocationId.Value, out foundLocation);
 
-                if (assignment.JobIds == null)
-                    continue;
+                Driver foundDriver = null;
+                if (assignment.DriverId.HasValue)
+                    driverDict.TryGetValue(assignment.DriverId.Value, out foundDriver);
 
-                foreach (var jobId in assignment.JobIds)
+                List<string> engineerNames = new();
+                if (assignment.PersonnelIds != null)
                 {
-                    Job foundJob = null;
-
-                    foreach (var job in jobs)
+                    foreach (var engId in assignment.PersonnelIds)
                     {
-                        if (job.Id == jobId)
-                        {
-                            foundJob = job;
-                            break;
-                        }
+                        if (engineerDict.TryGetValue(engId, out var eng))
+                            engineerNames.Add(eng.FullName);
                     }
-
-                    if (foundJob == null)
-                        continue;
-
-                    Location foundLocation = null;
-
-                    foreach (var loc in locations)
-                    {
-                        if (loc.Id == foundJob.LocationId)
-                        {
-                            foundLocation = loc;
-                            break;
-                        }
-                    }
-
-                    Driver foundDriver = null;
-
-                    foreach (var drv in drivers)
-                    {
-                        if (drv.Id == assignment.DriverId)
-                        {
-                            foundDriver = drv;
-                            break;
-                        }
-                    }
-
-                    List<string> engineerNames = new();
-
-                    if (assignment.PersonnelIds != null)
-                    {
-                        foreach (var engId in assignment.PersonnelIds)
-                        {
-                            foreach (var eng in engineers)
-                            {
-                                if (eng.Id == engId)
-                                {
-                                    engineerNames.Add(eng.FullName);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    PmReport foundPm = null;
-
-                    foreach (var pm in pmReports)
-                    {
-                        if (pm.JobId == foundJob.Id)
-                        {
-                            foundPm = pm;
-                            break;
-                        }
-                    }
-
-                    _jobHistory.Add(new JobHistoryViewModel
-                    {
-                        JobId = foundJob.Id,
-                        JobName = foundJob.JobName,
-                        JobStatus = foundJob.Status,
-                        JobType = foundJob.JobType,
-                        LocationId = foundJob.LocationId,
-                        Priority = foundJob.Priority,
-                        Description = foundJob.Description,
-
-                        AreaName = foundLocation?.AreaName,
-                        InstallationName = foundLocation?.InstallationName,
-                        InstallationType = foundLocation?.InstallationType,
-
-                        Engineers = engineerNames,
-
-                        DriverName = foundDriver?.FullName,
-                        VehicleNumber = foundDriver?.VehicleNumber,
-
-                        JobAction = assignment.JobAction,
-                        JobActionBy = assignment.JobActionBy,
-                        JobActionTime = assignment.JobActionTime,
-                        JobOverTime = assignment.JobOverTime,
-                        JobActionRemarks = assignment.JobActionRemarks,
-
-                        PmWorkStatus = foundPm?.WorkStatus,
-                        PmRemarks = foundPm?.Remarks
-                    });
                 }
+
+                pmDict.TryGetValue(foundJob.Id, out var foundPm);
+
+                _jobHistory.Add(new JobHistoryViewModel
+                {
+                    JobId = foundJob.Id,
+                    JobName = foundJob.JobName,
+                    JobStatus = foundJob.Status,
+                    JobType = foundJob.JobType,
+                    LocationId = foundJob.LocationId,
+                    Priority = foundJob.Priority,
+                    Description = foundJob.Description,
+                    AreaName = foundLocation?.AreaName,
+                    InstallationName = foundLocation?.InstallationName,
+                    InstallationType = foundLocation?.InstallationType,
+                    Engineers = engineerNames,
+                    DriverName = foundDriver?.FullName,
+                    VehicleNumber = foundDriver?.VehicleNumber,
+                    JobAction = assignment.JobAction,
+                    JobActionBy = assignment.JobActionBy,
+                    JobActionTime = assignment.JobActionTime,
+                    JobOverTime = assignment.JobOverTime,
+                    JobActionRemarks = assignment.JobActionRemarks,
+                    PmWorkStatus = foundPm?.WorkStatus,
+                    PmRemarks = foundPm?.Remarks,
+                    JobCreatedAt = foundJob.CreatedAt
+                });
             }
         }
-        catch (Exception ex)
-        {
-            Snackbar.Add(ex.Message, Severity.Error);
-        }
-        finally
-        {
-            _loading = false;
-        }
+
+        _jobHistory = _jobHistory
+            .OrderByDescending(x => x.JobActionTime ?? x.JobCreatedAt ?? DateTime.MinValue)
+            .ToList();
     }
+    catch (Exception ex)
+    {
+        Snackbar.Add($"Error loading jobs: {ex.Message}", Severity.Error);
+    }
+    finally
+    {
+        _loading = false;
+    }
+}
+    
+    // private async Task LoadJobHistory()
+    // {
+    //     try
+    //     {
+    //         _loading = true;
+
+    //         _jobHistory.Clear();
+
+    //         // JOB ASSIGNMENTS
+    //         var assignmentRes = await SupabaseClient
+    //             .From<JobAssignment>()
+    //             .Get();
+
+    //         var assignments = assignmentRes.Models;
+
+    //         // JOBS
+    //         var jobRes = await SupabaseClient
+    //             .From<Job>()
+    //             .Get();
+
+    //         var jobs = jobRes.Models;
+
+    //         // LOCATIONS
+    //         var locationRes = await SupabaseClient
+    //             .From<Location>()
+    //             .Get();
+
+    //         var locations = locationRes.Models;
+
+    //         // ENGINEERS
+    //         var engineerRes = await SupabaseClient
+    //             .From<Engineer>()
+    //             .Get();
+
+    //         var engineers = engineerRes.Models;
+
+    //         // DRIVERS
+    //         var driverRes = await SupabaseClient
+    //             .From<Driver>()
+    //             .Get();
+
+    //         var drivers = driverRes.Models;
+
+    //         // PM REPORTS
+    //         var pmRes = await SupabaseClient
+    //             .From<PmReport>()
+    //             .Get();
+
+    //         var pmReports = pmRes.Models;
+
+    //         foreach (var assignment in assignments)
+    //         {
+    //             if (_fromDate.HasValue &&
+    //                 assignment.CreatedAt.HasValue &&
+    //                 assignment.CreatedAt.Value.Date < _fromDate.Value.Date)
+    //                 continue;
+
+    //             if (_toDate.HasValue &&
+    //                 assignment.CreatedAt.HasValue &&
+    //                 assignment.CreatedAt.Value.Date > _toDate.Value.Date)
+    //                 continue;
+
+    //             if (assignment.JobIds == null)
+    //                 continue;
+
+    //             foreach (var jobId in assignment.JobIds)
+    //             {
+    //                 Job foundJob = null;
+
+    //                 foreach (var job in jobs)
+    //                 {
+    //                     if (job.Id == jobId)
+    //                     {
+    //                         foundJob = job;
+    //                         break;
+    //                     }
+    //                 }
+
+    //                 if (foundJob == null)
+    //                     continue;
+
+    //                 Location foundLocation = null;
+
+    //                 foreach (var loc in locations)
+    //                 {
+    //                     if (loc.Id == foundJob.LocationId)
+    //                     {
+    //                         foundLocation = loc;
+    //                         break;
+    //                     }
+    //                 }
+
+    //                 Driver foundDriver = null;
+
+    //                 foreach (var drv in drivers)
+    //                 {
+    //                     if (drv.Id == assignment.DriverId)
+    //                     {
+    //                         foundDriver = drv;
+    //                         break;
+    //                     }
+    //                 }
+
+    //                 List<string> engineerNames = new();
+
+    //                 if (assignment.PersonnelIds != null)
+    //                 {
+    //                     foreach (var engId in assignment.PersonnelIds)
+    //                     {
+    //                         foreach (var eng in engineers)
+    //                         {
+    //                             if (eng.Id == engId)
+    //                             {
+    //                                 engineerNames.Add(eng.FullName);
+    //                                 break;
+    //                             }
+    //                         }
+    //                     }
+    //                 }
+
+    //                 PmReport foundPm = null;
+
+    //                 foreach (var pm in pmReports)
+    //                 {
+    //                     if (pm.JobId == foundJob.Id)
+    //                     {
+    //                         foundPm = pm;
+    //                         break;
+    //                     }
+    //                 }
+
+    //                 _jobHistory.Add(new JobHistoryViewModel
+    //                 {
+    //                     JobId = foundJob.Id,
+    //                     JobName = foundJob.JobName,
+    //                     JobStatus = foundJob.Status,
+    //                     JobType = foundJob.JobType,
+    //                     LocationId = foundJob.LocationId,
+    //                     Priority = foundJob.Priority,
+    //                     Description = foundJob.Description,
+
+    //                     AreaName = foundLocation?.AreaName,
+    //                     InstallationName = foundLocation?.InstallationName,
+    //                     InstallationType = foundLocation?.InstallationType,
+
+    //                     Engineers = engineerNames,
+
+    //                     DriverName = foundDriver?.FullName,
+    //                     VehicleNumber = foundDriver?.VehicleNumber,
+
+    //                     JobAction = assignment.JobAction,
+    //                     JobActionBy = assignment.JobActionBy,
+    //                     JobActionTime = assignment.JobActionTime,
+    //                     JobOverTime = assignment.JobOverTime,
+    //                     JobActionRemarks = assignment.JobActionRemarks,
+
+    //                     PmWorkStatus = foundPm?.WorkStatus,
+    //                     PmRemarks = foundPm?.Remarks
+    //                 });
+    //             }
+    //         }
+    //     }
+    //     catch (Exception ex)
+    //     {
+    //         Snackbar.Add(ex.Message, Severity.Error);
+    //     }
+    //     finally
+    //     {
+    //         _loading = false;
+    //     }
+    // }
 
     private async Task ExportToExcel()
     {
