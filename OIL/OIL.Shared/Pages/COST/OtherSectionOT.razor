@@ -258,10 +258,10 @@
             <label>Section:</label>
             <select value="@SelectedSection" @onchange="OnSectionChanged">
                 <option value="All">All</option>
-                <option value="Projects">Projects</option>
-                <option value="P&A">P&A</option>
-                <option value="Others">Others</option>
-                <option value="Office">Office</option>
+                @foreach (var sec in AvailableSections)
+                {
+                    <option value="@sec">@sec</option>
+                }
             </select>
         </div>
         <div>
@@ -441,9 +441,12 @@
     private string SelectedEmpName;
     private DateTime SelectedDate;
     private OTEntry CurrentEntry = new();
+    private List<string> AvailableSections { get; set; } = new();
+
 
     protected override async Task OnInitializedAsync()
     {
+        
         await LoadGridData();
     }
 
@@ -451,6 +454,16 @@
     {
         SelectedSection = e.Value?.ToString() ?? "All";
         await LoadGridData();
+    }
+
+    private async Task UpdateAvailableSections()
+    {
+        AvailableSections = AllEmployees
+            .Select(e => e.Section?.Trim())
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private OTEntry GetGridEntry(string key)
@@ -478,6 +491,7 @@
         // Fetch all employees for global analytics and section charts
         var allEmpResponse = await SupabaseClient.From<Employee>().Select("*").Get();
         AllEmployees = allEmpResponse.Models;
+        await UpdateAvailableSections();
 
         for (var dt = StartDate.Date; dt <= EndDate.Date; dt = dt.AddDays(1))
         {
@@ -701,14 +715,17 @@
             .ToList();
 
         // ADD: Aggregate total OT hours by Section
+        // Aggregate and sort OT hours alphabetically by Section name
         var sectionStats = AllEntries
             .Where(e => e.Hours > 0)
             .GroupBy(e =>
             {
                 var emp = AllEmployees.FirstOrDefault(x => x.Id == e.EmployeeId);
-                return string.IsNullOrWhiteSpace(emp?.Section) ? "Unassigned" : emp.Section;
+                return string.IsNullOrWhiteSpace(emp?.Section) ? "Unassigned" : emp.Section.Trim();
             })
             .Select(g => new { Section = g.Key, TotalHours = Math.Round(g.Sum(e => e.Hours), 1) })
+            .OrderBy(s => s.Section == "Unassigned" ? 1 : 0)
+            .ThenBy(s => s.Section, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var topEmpLabels = Top20Employees.Select(e => e.Name).ToArray();

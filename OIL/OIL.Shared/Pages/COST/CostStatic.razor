@@ -290,31 +290,63 @@
 
             // 1. Parallel DB Fetching (1 Network Round-Trip including Store tables)
             var assignmentTask = SupabaseClient.From<JobAssignmentModel>()
-                .Select("*")
-                .Filter("created_at", Operator.GreaterThanOrEqual, minStart.ToString("yyyy-MM-dd"))
-                .Filter("created_at", Operator.LessThanOrEqual, dashEnd.ToString("yyyy-MM-dd"))
+    .Select("*")
+    .Filter("created_at", Operator.GreaterThanOrEqual, minStart.ToString("yyyy-MM-dd"))
+    .Filter("created_at", Operator.LessThanOrEqual, dashEnd.ToString("yyyy-MM-dd"))
+    .Range(0, 9999)
+    .Get();
+
+            var overtimeTask = SupabaseClient.From<OvertimeEntryModel>()
+                .Select("id, employee_id, ot_date, ot_hours")
+                .Filter("ot_date", Operator.GreaterThanOrEqual, minStart.ToString("yyyy-MM-dd"))
+                .Filter("ot_date", Operator.LessThan, dashEnd.ToString("yyyy-MM-dd"))
+                .Range(0, 9999)
                 .Get();
 
-            var pmReportTask = SupabaseClient.From<PmReportModel>().Select("*").Get();
-            var jobsTask = SupabaseClient.From<JobModel>().Select("*").Get();
-            var employeeTask = SupabaseClient.From<EmployeeEngineerModel>().Select("*").Get();
-            var locationTask = SupabaseClient.From<Location>().Select("*").Get();
-            var dieselTask = SupabaseClient.From<DieselPriceModel>().Select("*").Get();
+            var pmReportTask = SupabaseClient.From<PmReportModel>().Select("*").Range(0, 9999).Get();
+            var employeeTask = SupabaseClient.From<EmployeeEngineerModel>().Select("*").Range(0, 9999).Get();
+            var locationTask = SupabaseClient.From<Location>().Select("*").Range(0, 9999).Get();
+            var dieselTask = SupabaseClient.From<DieselPriceModel>().Select("*").Range(0, 9999).Get();
 
             // Store Material Tasks for Spare Cost Calculation
-            var issuancesTask = SupabaseClient.From<StoreIssuanceModel>().Select("id, job_id").Get();
-            var issuanceItemsTask = SupabaseClient.From<StoreIssuanceItemModel>().Select("issuance_id, total_cost").Get();
-            var returnsTask = SupabaseClient.From<StoreReturnModel>().Select("id, job_id").Get();
-            var returnItemsTask = SupabaseClient.From<StoreReturnItemModel>().Select("return_id, total_refund").Get();
+            var issuancesTask = SupabaseClient.From<StoreIssuanceModel>().Select("id, job_id").Range(0, 9999).Get();
+            var issuanceItemsTask = SupabaseClient.From<StoreIssuanceItemModel>().Select("issuance_id, total_cost").Range(0, 9999).Get();
+            var returnsTask = SupabaseClient.From<StoreReturnModel>().Select("id, job_id").Range(0, 9999).Get();
+            var returnItemsTask = SupabaseClient.From<StoreReturnItemModel>().Select("return_id, total_refund").Range(0, 9999).Get();
 
             await Task.WhenAll(
-                assignmentTask, pmReportTask, jobsTask, employeeTask, locationTask, dieselTask,
+                assignmentTask, overtimeTask, pmReportTask, employeeTask, locationTask, dieselTask,
                 issuancesTask, issuanceItemsTask, returnsTask, returnItemsTask
             );
 
             var allAssignments = assignmentTask.Result.Models ?? new List<JobAssignmentModel>();
+            var allOvertimeEntries = overtimeTask.Result.Models ?? new List<OvertimeEntryModel>();
             var pmReports = pmReportTask.Result.Models ?? new List<PmReportModel>();
-            var jobs = jobsTask.Result.Models ?? new List<JobModel>();
+
+            // Fetch only the jobs referenced in assignments to avoid Supabase's 1,000-row limit
+            var neededJobIds = allAssignments
+                .SelectMany(a => GetCleanJobIds(a.JobIds))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var jobs = new List<JobModel>();
+            const int batchSize = 100;
+            for (int i = 0; i < neededJobIds.Count; i += batchSize)
+            {
+                var batch = neededJobIds.Skip(i).Take(batchSize).ToList();
+                var jobsResponse = await SupabaseClient.From<JobModel>()
+                    .Select("id, job_name, job_spare_cost, location_id, overtime_approved")
+                    .Filter("id", Operator.In, batch)
+                    .Get();
+                if (jobsResponse.Models != null)
+                {
+                    jobs.AddRange(jobsResponse.Models);
+                }
+            }
+
+
+
+
             var employees = employeeTask.Result.Models ?? new List<EmployeeEngineerModel>();
             var locations = locationTask.Result.Models ?? new List<Location>();
             var dieselPrices = dieselTask.Result.Models ?? new List<DieselPriceModel>();
@@ -383,9 +415,29 @@
                 .Where(a => a.CreatedAt >= dashStart && a.CreatedAt < dashEnd)
                 .ToList();
 
+            //TotalAssignmentsProcessed = dashAssignments.Count;
+
+            //var uniqueDates = dashAssignments.Select(a => a.CreatedAt.Date).Distinct().OrderBy(d => d).ToList();
+
+            var dashOvertimeEntries = allOvertimeEntries
+    .Where(o => o.OtDate.Date >= dashStart && o.OtDate.Date < dashEnd && o.OtHours > 0)
+    .ToList();
+
+            var uniqueDates = dashAssignments.Select(a => a.CreatedAt.Date)
+                .Concat(dashOvertimeEntries.Select(o => o.OtDate.Date))
+                .Distinct()
+                .OrderBy(d => d)
+                .ToList();
+
             TotalAssignmentsProcessed = dashAssignments.Count;
 
-            var uniqueDates = dashAssignments.Select(a => a.CreatedAt.Date).Distinct().OrderBy(d => d).ToList();
+            // var uniqueDates = dashAssignments.Select(a => a.CreatedAt.Date)
+            //     .Concat(dashOvertimeEntries.Select(o => o.OtDate!.Value.Date))
+            //     .Distinct()
+            //     .OrderBy(d => d)
+            //     .ToList();
+
+
             string[] labelsDaily = uniqueDates.Select(d => d.ToString("dd MMM")).ToArray();
 
             double[] dailyOvertime = new double[uniqueDates.Count];
@@ -406,6 +458,7 @@
             // 3. Process Dashboard Data
             foreach (var assignment in dashAssignments)
             {
+
                 if (assignment.CreatedAt == DateTime.MinValue) continue;
 
                 int quarter = (assignment.CreatedAt.Month - 1) / 3;
@@ -427,7 +480,9 @@
                         otHours += job.OvertimeApproved ?? 0;
                         if (job.LocationId.HasValue) locationIds.Add(job.LocationId.Value);
 
-                        var nameToDisplay = !string.IsNullOrWhiteSpace(job.JobName) ? job.JobName : (!string.IsNullOrWhiteSpace(job.Name) ? job.Name : cleanId);
+                        //var nameToDisplay = !string.IsNullOrWhiteSpace(job.JobName) ? job.JobName : (!string.IsNullOrWhiteSpace(job.JobName) ? job.JobName : cleanId);
+                        var nameToDisplay = !string.IsNullOrWhiteSpace(job.JobName) ? job.JobName : cleanId;
+
                         if (!jobNameList.Contains(nameToDisplay))
                         {
                             jobNameList.Add(nameToDisplay);
@@ -518,6 +573,32 @@
                     dailyPersonnelCount[dayIndex] += personnelCount;
                     dailyOtHours[dayIndex] += otHours;
                 }
+
+                
+                //Console.WriteLine($"Date={assignment.CreatedAt:yyyy-MM-dd} | RawJobs={string.Join(",", assignment.JobIds ?? new())} | CleanJobs={cleanAssignmentJobIds.Count} | MatchedJobs={jobNameList.Count} | LocIds={locationIds.Count} | Travel={calculatedTravelCost}");
+                //Console.WriteLine($"OT Fetched={allOvertimeEntries.Count} | OT in Range ({dashStart:yyyy-MM-dd} to {dashEnd.AddDays(-1):yyyy-MM-dd})={dashOvertimeEntries.Count} | SumHours={dashOvertimeEntries.Sum(x => x.OtHours)}");
+
+            }
+
+            // 3b. Add Dedicated Overtime Entries to Dashboard Totals & Charts
+            foreach (var ot in dashOvertimeEntries)
+            {
+                var otDate = ot.OtDate.Date;
+                double hours = (double)ot.OtHours;
+                double cost = hours * HourlyOvertimeRate;
+
+                int quarter = (otDate.Month - 1) / 3;
+                if (quarter < 0 || quarter > 3) quarter = 0;
+
+                TotalOvertimeHours += hours;
+                TotalOvertimeCost += cost;
+                quarterlyOvertime[quarter] += cost;
+
+                if (dateToIndexMap.TryGetValue(otDate, out int dayIndex))
+                {
+                    dailyOvertime[dayIndex] += cost;
+                    dailyOtHours[dayIndex] += hours;
+                }
             }
 
             TotalCalculatedCost = TotalOvertimeCost + TotalSparesCost + TotalEmployeeCost + TotalTravelCost;
@@ -534,7 +615,9 @@
             }
 
             // 4. Process OT Grid using pre-fetched dataset
-            ProcessOtGridData(allAssignments, otFourMonthsAgo, jobDict, employees);
+            //ProcessOtGridData(allAssignments, otFourMonthsAgo, jobDict, employees);
+
+            ProcessOtGridData(allAssignments, allOvertimeEntries, otFourMonthsAgo, jobDict, employees);
 
             var chartPayload = new
             {
@@ -559,7 +642,7 @@
             StateHasChanged();
 
             await Task.Delay(50);
-            if (GridRows.Any())
+            if (GridRows.Any() || dashOvertimeEntries.Any())
             {
                 await JSRuntime.InvokeVoidAsync("costDashboard.renderAll", chartPayload);
             }
@@ -582,15 +665,24 @@
     }
 
     private void ProcessOtGridData(
-        List<JobAssignmentModel> allAssignments,
-        DateTime fourMonthsAgo,
-        Dictionary<string, JobModel> jobDict,
-        List<EmployeeEngineerModel> employees)
+            List<JobAssignmentModel> allAssignments,
+            List<OvertimeEntryModel> allOvertimeEntries,
+            DateTime fourMonthsAgo,
+            Dictionary<string, JobModel> jobDict,
+            List<EmployeeEngineerModel> employees)
     {
-        var filteredAssignments = allAssignments.Where(a => a.CreatedAt >= fourMonthsAgo).ToList();
         var otLookup = new Dictionary<long, double>();
 
-        foreach (var assignment in filteredAssignments)
+        foreach (var entry in allOvertimeEntries.Where(o => o.OtDate.Date >= fourMonthsAgo))
+        {
+            if (entry.OtHours > 0)
+            {
+                otLookup.TryAdd(entry.EmployeeId, 0);
+                otLookup[entry.EmployeeId] += (double)entry.OtHours;
+            }
+        }
+
+        foreach (var assignment in allAssignments.Where(a => a.CreatedAt >= fourMonthsAgo))
         {
             var cleanJobIds = GetCleanJobIds(assignment.JobIds);
             double ot = 0;
@@ -674,6 +766,19 @@
         public double RowTotalCost { get; set; }
     }
 
+    [Table("ot_other_section")]
+    public class OvertimeEntryModel : BaseModel
+    {
+        [PrimaryKey("id", false)] public long Id { get; set; }
+        [Column("employee_id")] public long EmployeeId { get; set; }
+        [Column("ot_date")] public DateTime OtDate { get; set; }
+        [Column("ot_hours")] public decimal OtHours { get; set; }
+        [Column("from_time")] public TimeSpan? FromTime { get; set; }
+        [Column("to_time")] public TimeSpan? ToTime { get; set; }
+        [Column("reason")] public string? Reason { get; set; }
+        [Column("created_at")] public DateTime? CreatedAt { get; set; }
+    }
+
     [Table("job_assignments")]
     public class JobAssignmentModel : BaseModel
     {
@@ -711,7 +816,7 @@
     {
         [PrimaryKey("id", false)] public string Id { get; set; } = string.Empty;
         [Column("job_name")] public string? JobName { get; set; }
-        [Column("name")] public string? Name { get; set; }
+        //[Column("name")] public string? Name { get; set; }
         [Column("job_spare_cost")] public double? PartsCost { get; set; }
         [Column("location_id")] public long? LocationId { get; set; }
         [Column("overtime_approved")] public double? OvertimeApproved { get; set; }

@@ -1,10 +1,11 @@
-﻿@page "/coststatic4"
+﻿@page "/coststatic5"
 @using Supabase.Postgrest.Attributes
 @using Supabase.Postgrest.Models
-@using Supabase
-@using System.Text.Json
-@inject Client SupabaseClient
+
 @inject ISnackbar Snackbar
+@inject IJSRuntime JSRuntime
+
+@using MudBlazor
 @using Supabase.Postgrest.Attributes
 @using Supabase.Postgrest.Models
 @using static Supabase.Postgrest.Constants
@@ -12,577 +13,657 @@
 @using Supabase
 @using Supabase.Postgrest.Attributes
 @using Supabase.Postgrest.Models
+@inject Client SupabaseClient
+
+<style>
+    .border-left-primary {
+        border-left: 5px solid #594ae2;
+    }
+
+    .border-left-success {
+        border-left: 5px solid #00c853;
+    }
+
+    .border-left-warning {
+        border-left: 5px solid #ffb300;
+    }
+
+    .border-left-info {
+        border-left: 5px solid #33a9ff;
+    }
+
+    .font-weight-bold {
+        font-weight: 700;
+    }
+</style>
 
 
-<MudPaper Elevation="2" Class="pa-4 mb-6" Style="border-radius:18px;">
-    <MudGrid Spacing="3" AlignItems="AlignItems.Center">
-        <MudItem xs="12" sm="6" md="3">
-            <MudDatePicker T="DateTime?"
-                           Label="From Date"
-                           @bind-Date="_startDate"
-                           Editable="true"
-                           Variant="Variant.Outlined" />
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
+    <MudText Typo="Typo.h4" Class="mb-4">Cost Analysis Dashboard</MudText>
+
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <MudGrid Alignment="GridAlignment.Center">
+            <MudItem xs="12" sm="4">
+                <MudDatePicker Label="Start Date" @bind-Date="_startDate" DateFormat="dd-MM-yyyy" Editable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudDatePicker Label="End Date" @bind-Date="_endDate" DateFormat="dd-MM-yyyy" Editable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="4" Class="d-flex align-center justify-end">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RefreshDashboardAsync" Disabled="_loading" StartIcon="@Icons.Material.Filled.Refresh" Class="mr-2">
+                    @if (_loading)
+                    {
+                        <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
+                        <MudText Class="ms-2">Loading...</MudText>
+                    }
+                    else
+                    {
+                        <MudText>Refresh</MudText>
+                    }
+                </MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <div class="d-flex flex-wrap align-center justify-center gap-4 mb-4 width-100">
+
+        <div style="flex: 1 1 240px; max-width: 320px;">
+            <MudPaper Class="pa-4 text-center border-left-primary" Elevation="2">
+                <MudText Typo="Typo.subtitle2" Class="text-secondary text-uppercase font-weight-bold">Total Operations Cost</MudText>
+                <MudText Typo="Typo.h4" Class="font-weight-bold mt-2">₹ @TotalCalculatedCost.ToString("N2")</MudText>
+            </MudPaper>
+        </div>
+
+        <div class="d-flex align-center justify-center style-operator-shape">
+            <MudText Typo="Typo.h4" Class="text-secondary font-weight-bold" Style="line-height: 1; margin-top: -4px;">=</MudText>
+        </div>
+
+        <div style="flex: 1 1 240px; max-width: 320px;">
+            <MudPaper Class="pa-4 text-center border-left-success" Elevation="2">
+                <MudText Typo="Typo.subtitle2" Class="text-secondary text-uppercase font-weight-bold">Manpower Cost (Base)</MudText>
+                <MudText Typo="Typo.h4" Class="font-weight-bold mt-2">₹ @TotalEmployeeCost.ToString("N2")</MudText>
+            </MudPaper>
+        </div>
+
+        <div class="d-flex align-center justify-center style-operator-shape">
+            <MudText Typo="Typo.h4" Class="text-secondary font-weight-bold" Style="line-height: 1; margin-top: -4px;">+</MudText>
+        </div>
+
+        <div style="flex: 1 1 240px; max-width: 320px;">
+            <MudPaper Class="pa-4 text-center border-left-warning" Elevation="2">
+                <MudText Typo="Typo.subtitle2" Class="text-secondary text-uppercase font-weight-bold">Total Overtime Cost</MudText>
+                <MudText Typo="Typo.h4" Class="font-weight-bold mt-2">₹ @TotalOvertimeCost.ToString("N2")</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted mt-1 d-block">Hours: @TotalOvertimeHours.ToString("N1") hrs</MudText>
+            </MudPaper>
+        </div>
+
+        <div class="d-flex align-center justify-center style-operator-shape">
+            <MudText Typo="Typo.h4" Class="text-secondary font-weight-bold" Style="line-height: 1; margin-top: -4px;">+</MudText>
+        </div>
+
+        <div style="flex: 1 1 240px; max-width: 320px;">
+            <MudPaper Class="pa-4 text-center border-left-info" Elevation="2">
+                <MudText Typo="Typo.subtitle2" Class="text-secondary text-uppercase font-weight-bold">Travel & Logistics</MudText>
+                <MudText Typo="Typo.h4" Class="font-weight-bold mt-2">₹ @TotalTravelCost.ToString("N2")</MudText>
+            </MudPaper>
+        </div>
+
+        <div class="d-flex align-center justify-center style-operator-shape">
+            <MudText Typo="Typo.h4" Class="text-secondary font-weight-bold" Style="line-height: 1; margin-top: -4px;">+</MudText>
+        </div>
+
+        <div style="flex: 1 1 240px; max-width: 320px;">
+            <MudPaper Class="pa-4 text-center border-left-secondary" Elevation="2">
+                <MudText Typo="Typo.subtitle2" Class="text-secondary text-uppercase font-weight-bold">Spares Total</MudText>
+                <MudText Typo="Typo.h4" Class="font-weight-bold mt-2">₹ @TotalSparesCost.ToString("N2")</MudText>
+            </MudPaper>
+        </div>
+
+    </div>
+
+    <style>
+            .style-operator-shape {
+                width: 44px;
+                height: 44px;
+                min-width: 44px;
+                background-color: var(--mud-palette-background-grey, #f4f4f4);
+                border: 2px solid var(--mud-palette-lines-inputs, #e0e0e0);
+                border-radius: 50%;
+                user-select: none;
+                box-shadow: inset 0 1px 3px rgba(0,0,0,0.05);
+            }
+    </style>
+
+    <MudGrid Class="mb-4">
+        <MudItem xs="12" md="7">
+            <MudPaper Class="pa-4" Style="height: 420px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Cost Breakdown Over Time (Daily Cumulative)</MudText>
+                <canvas id="chartCumulative" style="width: 100%; height: 340px;"></canvas>
+            </MudPaper>
         </MudItem>
-
-        <MudItem xs="12" sm="6" md="3">
-            <MudDatePicker T="DateTime?"
-                           Label="To Date"
-                           @bind-Date="_endDate"
-                           Editable="true"
-                           Variant="Variant.Outlined" />
-        </MudItem>
-
-        <MudItem xs="12" sm="6" md="3">
-            <MudButton Variant="Variant.Filled"
-                       Color="Color.Primary"
-                       OnClick="RefreshDashboardAsync"
-                       Loading="_loading"
-                       FullWidth>
-                Apply Filter
-            </MudButton>
-        </MudItem>
-
-        <MudItem xs="12" sm="6" md="3">
-            <MudPaper Class="pa-3" Style="background:#f1f5f9;border-radius:14px;">
-                <MudText Typo="Typo.caption">ACTIVE RANGE</MudText>
-                <MudText Typo="Typo.subtitle1" Style="font-weight:700;">
-                    @_startDate?.ToString("dd MMM yyyy") - @_endDate?.ToString("dd MMM yyyy")
-                </MudText>
+        <MudItem xs="12" md="5">
+            <MudPaper Class="pa-4" Style="height: 420px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Cost Share Composition</MudText>
+                <canvas id="chartDonut" style="width: 100%; height: 340px;"></canvas>
             </MudPaper>
         </MudItem>
     </MudGrid>
-</MudPaper>
 
-<MudPaper Elevation="0"
-          Class="pa-6 mb-6"
-          Style="border-radius:20px;background:linear-gradient(135deg,#0f172a,#1e293b);color:white;">
-    <MudText Typo="Typo.h4" Style="font-weight:800;">Cost Dashboard</MudText>
-    <MudText Typo="Typo.subtitle1">Field Maintenance Cost Analytics (Based on Assignments & PM Reports)</MudText>
-</MudPaper>
+    <MudGrid Class="mb-4">
+        <MudItem xs="12">
+            <MudPaper Class="pa-4" Style="height: 420px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Daily Cost Categories (Stacked)</MudText>
+                <canvas id="chartDailyStacked" style="width: 100%; height: 340px;"></canvas>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
 
-<MudGrid Class="mb-6">
-    <MudItem xs="12" sm="6" md="3">
-        <MudPaper Elevation="3" Class="pa-4 border-l-4" Style="border-color: #3b82f6; border-radius: 12px;">
-            <MudText Typo="Typo.caption" Class="text-muted" Style="font-weight:700;">OVERTIME SPEND</MudText>
-            <MudText Typo="Typo.h5" Style="font-weight: 800; color: #3b82f6;">₹ @TotalOvertimeCost.ToString("N2")</MudText>
-        </MudPaper>
-    </MudItem>
-    <MudItem xs="12" sm="6" md="3">
-        <MudPaper Elevation="3" Class="pa-4 border-l-4" Style="border-color: #10b981; border-radius: 12px;">
-            <MudText Typo="Typo.caption" Class="text-muted" Style="font-weight:700;">SPARES & PARTS SPEND</MudText>
-            <MudText Typo="Typo.h5" Style="font-weight: 800; color: #10b981;">₹ @TotalSparesCost.ToString("N2")</MudText>
-        </MudPaper>
-    </MudItem>
-    <MudItem xs="12" sm="6" md="3">
-        <MudPaper Elevation="3" Class="pa-4 border-l-4" Style="border-color: #6366f1; border-radius: 12px;">
-            <MudText Typo="Typo.caption" Class="text-muted" Style="font-weight:700;">EMPLOYEE BASE COST</MudText>
-            <MudText Typo="Typo.h5" Style="font-weight: 800; color: #6366f1;">₹ @TotalEmployeeCost.ToString("N2")</MudText>
-        </MudPaper>
-    </MudItem>
-    <MudItem xs="12" sm="6" md="3">
-        <MudPaper Elevation="3" Class="pa-4 border-l-4" Style="border-color: #f59e0b; border-radius: 12px;">
-            <MudText Typo="Typo.caption" Class="text-muted" Style="font-weight:700;">TRAVEL LOGISTICS COST</MudText>
-            <MudText Typo="Typo.h5" Style="font-weight: 800; color: #f59e0b;">₹ @TotalTravelCost.ToString("N2")</MudText>
-        </MudPaper>
-    </MudItem>
-</MudGrid>
+    <MudGrid Class="mb-4">
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Style="height: 380px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Quarterly Cost Projections</MudText>
+                <canvas id="chartQuarterly" style="width: 100%; height: 300px;"></canvas>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Style="height: 380px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Daily Overtime Analysis (Hours vs Headcount)</MudText>
+                <canvas id="chartResourceTrend" style="width: 100%; height: 300px;"></canvas>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
 
-<MudGrid Class="mb-6">
-    @* Stacked Quarterly Expenditure Trend *@
-    <MudItem xs="12" md="7">
-        <MudCard Elevation="4" Style="border-radius: 16px;">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudText Typo="Typo.h5" Style="font-weight: 800; color: #1a237e;">Quarterly Cost Trajectory</MudText>
-                    <MudText Typo="Typo.caption" Class="text-muted">Tracking Breakdowns, Overtime, Spares, and Travel Spend Optimization (in ₹)</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                @if (_loading)
-                {
-                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="my-7" />
-                }
-                else if (QuarterlyCostSeries == null || !QuarterlyCostSeries.Any())
-                {
-                    <MudAlert Severity="Severity.Normal" Variant="Variant.Outlined" Class="my-4">No series data configured to render trajectory chart.</MudAlert>
-                }
-                else
-                {
-                    @* Added explicit padding style block to safeguard Y-axis labels overflow visibility *@
-                    <div style="padding: 0 15px 0 25px;">
-                        <MudChart T="double"
-                                  ChartType="ChartType.StackedBar"
-                                  ChartSeries="@QuarterlyCostSeries"
-                                  XAxisLabels="@QuarterlyLabels"
-                                  Width="100%"
-                                  Height="320px"
-                                  ChartOptions="@_barChartOptions"
-                                  LegendPosition="Position.Bottom" />
-                    </div>
-                }
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
+    <MudGrid Class="mb-4">
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Style="height: 380px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Cost Vector Profile</MudText>
+                <canvas id="chartRadar" style="width: 100%; height: 300px;"></canvas>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Style="height: 380px;" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Avg Cost per Personnel (Trend)</MudText>
+                <canvas id="chartCostPerHead" style="width: 100%; height: 300px;"></canvas>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
 
-    @* Budget Proportional Breakdown Share *@
-    <MudItem xs="12" md="5">
-        <MudCard Elevation="4" Style="border-radius: 16px;">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudText Typo="Typo.h5" Style="font-weight: 800; color: #1a237e;">Expense Share Allocation</MudText>
-                    <MudText Typo="Typo.caption" Class="text-muted">Proportional distribution across all asset cost vectors</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                @if (_loading)
-                {
-                    <MudProgressLinear Color="Color.Secondary" Indeterminate="true" Class="my-7" />
-                }
-                else if (TotalCalculatedCost == 0)
-                {
-                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" ContentAlignment="HorizontalAlignment.Center">No parsed expenditure data to compute proportional share chart.</MudAlert>
-                }
-                else
-                {
-                    <MudChart T="double"
-                              ChartType="ChartType.Donut"
-                              Width="100%"
-                              Height="320px"
-                              InputData="@ProportionalShareData"
-                              InputLabels="@ProportionalShareLabels"
-                              LegendPosition="Position.Bottom" />
-                }
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-3">Processed Job Assignment Manifest</MudText>
+        <MudTable Items="@GridRows" Hover="true" Striped="true" FixedHeader="true" Height="400px" Loading="@_loading" LoadingProgressColor="Color.Info">
+            <HeaderContent>
+                <MudTh>Job Name</MudTh>
+                <MudTh>Execution Date</MudTh>
+                <MudTh Style="text-align: right;">OT Hours</MudTh>
+                <MudTh Style="text-align: right;">OT Cost</MudTh>
+                <MudTh Style="text-align: right;">Crew Size</MudTh>
+                <MudTh Style="text-align: right;">Engineers Cost</MudTh>
+                <MudTh Style="text-align: right;">Travel Cost</MudTh>
+                <MudTh Style="text-align: right;">Spares/Parts Cost</MudTh>
+                <MudTh Style="text-align: right; font-weight: bold;">Aggregate Cost</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Job Name"><MudText>@context.JobNames</MudText></MudTd>
+                <MudTd DataLabel="Execution Date">@context.CreatedAt.ToString("dd-MM-yyyy HH:mm")</MudTd>
+                <MudTd DataLabel="OT Hours" Style="text-align: right;">@context.OvertimeHours.ToString("N1")</MudTd>
+                <MudTd DataLabel="OT Cost" Style="text-align: right; color: var(--mud-palette-error);">₹ @context.OvertimeCost.ToString("N2")</MudTd>
+                <MudTd DataLabel="Crew Size" Style="text-align: right;">@context.PersonnelCount</MudTd>
+                <MudTd DataLabel="Engineers Cost" Style="text-align: right;">₹ @context.EmployeeCost.ToString("N2")</MudTd>
+                <MudTd DataLabel="Travel Cost" Style="text-align: right;">₹ @context.TravelCost.ToString("N2")</MudTd>
+                <MudTd DataLabel="Spares/Parts Cost" Style="text-align: right;">₹ @context.SparesCost.ToString("N2")</MudTd>
+                <MudTd DataLabel="Aggregate Cost" Style="text-align: right; font-weight: bold; color: var(--mud-palette-primary);">₹ @context.RowTotalCost.ToString("N2")</MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Typo="Typo.subtitle1" Class="text-center pa-4">No structural executions mapped within this time boundary filter context.</MudText>
+            </NoRecordsContent>
+        </MudTable>
+    </MudPaper>
 
-    @* NEW: DAILY CHRONOLOGICAL COST MULTI-COLOR STACKED BAR CHART *@
-    <MudItem xs="12">
-        <MudCard Elevation="4" Style="border-radius: 16px;">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudText Typo="Typo.h5" Style="font-weight: 800; color: #1a237e;">Daily Cost Variance Profile</MudText>
-                    <MudText Typo="Typo.caption" Class="text-muted">Chronological multi-color resource stack items mapped day-by-day</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                @if (_loading)
-                {
-                    <MudProgressLinear Color="Color.Info" Indeterminate="true" Class="my-7" />
-                }
-                else if (DailyCostSeries == null || !DailyCostSeries.Any() || DailyLabels.Length == 0)
-                {
-                    <MudAlert Severity="Severity.Normal" Variant="Variant.Outlined" Class="my-4">No logged assignment data inside selected active range to render daily timelines.</MudAlert>
-                }
-                else
-                {
-                    <div style="padding: 0 15px 0 25px;">
-                        <MudChart T="double"
-                                  ChartType="ChartType.StackedBar"
-                                  ChartSeries="@DailyCostSeries"
-                                  XAxisLabels="@DailyLabels"
-                                  Width="100%"
-                                  Height="380px"
-                                  ChartOptions="@_barChartOptions"
-                                  LegendPosition="Position.Bottom" />
-                    </div>
-                }
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
 
-    @* Micro Metric Callouts for Key Insights *@
-    <MudItem xs="12">
-        <MudGrid>
-            <MudItem xs="12" md="6">
-                <MudPaper Elevation="4" Class="pa-4 border-l-4" Style="border-color: var(--mud-palette-error); border-radius: 12px;">
-                    <MudText Typo="Typo.overline" Style="color: #78909c; font-weight: 700;">TOTAL DISPATCHED COST</MudText>
-                    <MudText Typo="Typo.h4" Style="font-weight: 900; color: #1e293b;">₹ @TotalCalculatedCost.ToString("N2")</MudText>
-                    <MudText Typo="Typo.caption" Class="text-muted">Combined financial tracking matrix metrics baseline</MudText>
-                </MudPaper>
-            </MudItem>
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-3">Engineer Overtime (Last 4 Months)</MudText>
+        <MudTable Items="@EmployeeOtRows" Hover="true" Striped="true" FixedHeader="true" Height="300px">
+            <HeaderContent>
+                <MudTh>Engineer Name</MudTh>
+                <MudTh>Employee Code</MudTh>
+                <MudTh Style="text-align: right;">Total OT Hours</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Name">@context.FullName</MudTd>
+                <MudTd DataLabel="Code">@context.EmpCode</MudTd>
+                <MudTd DataLabel="OT Hours" Style="text-align: right;">@context.TotalOtHours.ToString("N1")</MudTd>
+            </RowTemplate>
+        </MudTable>
+    </MudPaper>
 
-            <MudItem xs="12" md="6">
-                <MudPaper Elevation="4" Class="pa-4 border-l-4" Style="border-color: var(--mud-palette-success); border-radius: 12px;">
-                    <MudGrid>
-                        <MudItem xs="4">
-                            <MudText Typo="Typo.caption" Style="color: #78909c; font-weight:700;">Overtime Hrs</MudText>
-                            <MudText Typo="Typo.subtitle1" Style="font-weight:700;">@TotalOvertimeHours Hrs</MudText>
-                        </MudItem>
-                        <MudItem xs="4">
-                            <MudText Typo="Typo.caption" Style="color: #78909c; font-weight:700;">PM Matches</MudText>
-                            <MudText Typo="Typo.subtitle1" Style="font-weight:700;">@TotalPmReportsMatched</MudText>
-                        </MudItem>
-                        <MudItem xs="4">
-                            <MudText Typo="Typo.caption" Style="color: #78909c; font-weight:700;">Assignments</MudText>
-                            <MudText Typo="Typo.subtitle1" Style="font-weight:700;">@TotalAssignmentsProcessed</MudText>
-                        </MudItem>
-                    </MudGrid>
-                </MudPaper>
-            </MudItem>
-        </MudGrid>
-    </MudItem>
-</MudGrid>
-
-<MudCard Elevation="4" Class="mt-6 mb-8" Style="border-radius: 16px;">
-    <MudCardHeader>
-        <CardHeaderContent>
-            <MudText Typo="Typo.h5" Style="font-weight: 800; color: #1a237e;">Assignment Breakdown & Joined Costs Data Ledger</MudText>
-            <MudText Typo="Typo.caption" Class="text-muted">Calculated row-by-row cost join itemization from database records</MudText>
-        </CardHeaderContent>
-    </MudCardHeader>
-    <MudCardContent>
-        <MudDataGrid Items="@GridRows" T="AssignmentGridRow" Bordered="true" Dense="true" Striped="true" Hover="true">
-            <Columns>
-                <PropertyColumn Property="x => x.AssignmentId" Title="Assignment ID" />
-                <PropertyColumn Property="x => x.CreatedAt" Title="Created Date" Format="dd MMM yyyy" />
-                <PropertyColumn Property="x => x.OvertimeHours" Title="OT Hrs" Format="N1" />
-                <PropertyColumn Property="x => x.OvertimeCost" Title="OT Cost (₹)" Format="N2" />
-                <PropertyColumn Property="x => x.PersonnelCount" Title="Staff Count" />
-                <PropertyColumn Property="x => x.EmployeeCost" Title="Staff Cost (₹)" Format="N2" />
-                <PropertyColumn Property="x => x.TravelCost" Title="Travel Cost (₹)" Format="N2" />
-                <PropertyColumn Property="x => x.SparesCost" Title="Spares/Parts (₹)" Format="N2" />
-                <PropertyColumn Property="x => x.RowTotalCost" Title="Total Row Cost (₹)" Format="N2">
-                    <CellTemplate>
-                        <MudText Style="font-weight:700; color:var(--mud-palette-primary);">₹ @context.Item.RowTotalCost.ToString("N2")</MudText>
-                    </CellTemplate>
-                </PropertyColumn>
-            </Columns>
-            <PagerContent>
-                <MudDataGridPager T="AssignmentGridRow" />
-            </PagerContent>
-        </MudDataGrid>
-    </MudCardContent>
-</MudCard>
+</MudContainer>
 
 @code {
     private bool _loading = false;
     private DateTime? _startDate = DateTime.Today.AddMonths(-1);
     private DateTime? _endDate = DateTime.Today;
-
-    // Constants for Cost calculations
     private const double HourlyOvertimeRate = 750.00;
+    private const double VehicleMileageKmPerLiter = 8.0;
 
-    // Metrics Data Aggregates
     public double TotalCalculatedCost { get; set; }
     public double TotalOvertimeHours { get; set; }
     public int TotalPmReportsMatched { get; set; }
     public int TotalAssignmentsProcessed { get; set; }
-
-    // Proportional breakdown metrics
     public double TotalOvertimeCost { get; set; }
     public double TotalSparesCost { get; set; }
     public double TotalEmployeeCost { get; set; }
     public double TotalTravelCost { get; set; }
 
-    // Chart Configuration Targets
-    public List<ChartSeries<double>> QuarterlyCostSeries { get; set; } = new();
-    public string[] QuarterlyLabels { get; set; } = { "Q1", "Q2", "Q3", "Q4" };
-
-    // Daily Chart Properties
-    public List<ChartSeries<double>> DailyCostSeries { get; set; } = new();
-    public string[] DailyLabels { get; set; } = Array.Empty<string>();
-
-    public double[] ProportionalShareData { get; set; } = new double[4];
-    public string[] ProportionalShareLabels { get; set; } = { "Overtime Spend", "Spares Spend", "Employee Base", "Travel Logistics" };
-
-    private ChartOptions _barChartOptions = new ChartOptions();
-
-    // Ledger Row Data Store list reference
     public List<AssignmentGridRow> GridRows { get; set; } = new();
+    public List<EngineerOtRow> EmployeeOtRows { get; set; } = new();
+
+    public class EngineerOtRow
+    {
+        public string FullName { get; set; } = string.Empty;
+        public string EmpCode { get; set; } = string.Empty;
+        public double TotalOtHours { get; set; }
+    }
 
     protected override async Task OnInitializedAsync()
     {
-        await RefreshDashboardAsync();
+        await LoadDashboardDataAsync();
     }
 
     private async Task RefreshDashboardAsync()
     {
+        await LoadDashboardDataAsync();
+    }
+
+    private async Task LoadDashboardDataAsync()
+    {
         _loading = true;
         StateHasChanged();
 
-        // Clear previous state records explicitly
-        TotalCalculatedCost = 0; TotalOvertimeHours = 0; TotalPmReportsMatched = 0; TotalAssignmentsProcessed = 0;
-        TotalOvertimeCost = 0; TotalSparesCost = 0; TotalEmployeeCost = 0; TotalTravelCost = 0;
-        GridRows.Clear();
-        DailyCostSeries.Clear();
-
-        List<JobAssignmentModel> assignments = new();
-        List<PmReportModel> pmReports = new();
-        List<JobModel> jobs = new();
-        List<EmployeeEngineerModel> employees = new();
-        List<Location> locations = new();
-        List<DieselPriceModel> dieselPrices = new();
-
-        var start = (_startDate ?? DateTime.Today.AddMonths(-1)).Date;
-        var end = (_endDate ?? DateTime.Today).Date.AddDays(1);
-
-        // 1. ISOLATED CONCURRENT DATABASE FETCH LAYERS
         try
         {
-            var assignmentResponse = await SupabaseClient.From<JobAssignmentModel>()
+            var dashStart = (_startDate ?? DateTime.Today.AddMonths(-1)).Date;
+            var dashEnd = (_endDate ?? DateTime.Today).Date.AddDays(1);
+            var otFourMonthsAgo = DateTime.Today.AddMonths(-4).Date;
+
+            // Fetch from the earliest start date to cover both Dashboard and OT Grid in a single DB pass
+            var minStart = dashStart < otFourMonthsAgo ? dashStart : otFourMonthsAgo;
+
+            // 1. Parallel DB Fetching (1 Network Round-Trip including Store tables)
+            var assignmentTask = SupabaseClient.From<JobAssignmentModel>()
                 .Select("*")
-                .Filter("created_at", Operator.GreaterThanOrEqual, start.ToString("yyyy-MM-dd"))
-                .Filter("created_at", Operator.LessThanOrEqual, end.ToString("yyyy-MM-dd"))
+                .Filter("created_at", Operator.GreaterThanOrEqual, minStart.ToString("yyyy-MM-dd"))
+                .Filter("created_at", Operator.LessThanOrEqual, dashEnd.ToString("yyyy-MM-dd"))
                 .Get();
-            assignments = assignmentResponse.Models ?? new List<JobAssignmentModel>();
-            Snackbar.Add($"Loaded {assignments.Count} assignments.", Severity.Info);
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching assignments: {ex.Message}", Severity.Error); }
 
-        try
-        {
-            var pmReportResponse = await SupabaseClient.From<PmReportModel>().Select("*").Get();
-            pmReports = pmReportResponse.Models ?? new List<PmReportModel>();
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching PM reports: {ex.Message}", Severity.Error); }
+            var pmReportTask = SupabaseClient.From<PmReportModel>().Select("*").Get();
+            var jobsTask = SupabaseClient.From<JobModel>().Select("*").Get();
+            var employeeTask = SupabaseClient.From<EmployeeEngineerModel>().Select("*").Get();
+            var locationTask = SupabaseClient.From<Location>().Select("*").Get();
+            var dieselTask = SupabaseClient.From<DieselPriceModel>().Select("*").Get();
 
-        try
-        {
-            var jobsResponse = await SupabaseClient.From<JobModel>().Select("*").Get();
-            jobs = jobsResponse.Models ?? new List<JobModel>();
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching jobs: {ex.Message}", Severity.Error); }
+            // Store Material Tasks for Spare Cost Calculation
+            var issuancesTask = SupabaseClient.From<StoreIssuanceModel>().Select("id, job_id").Get();
+            var issuanceItemsTask = SupabaseClient.From<StoreIssuanceItemModel>().Select("issuance_id, total_cost").Get();
+            var returnsTask = SupabaseClient.From<StoreReturnModel>().Select("id, job_id").Get();
+            var returnItemsTask = SupabaseClient.From<StoreReturnItemModel>().Select("return_id, total_refund").Get();
 
-        try
-        {
-            var employeeResponse = await SupabaseClient.From<EmployeeEngineerModel>().Select("*").Get();
-            employees = employeeResponse.Models ?? new List<EmployeeEngineerModel>();
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching employees: {ex.Message}", Severity.Error); }
+            await Task.WhenAll(
+                assignmentTask, pmReportTask, jobsTask, employeeTask, locationTask, dieselTask,
+                issuancesTask, issuanceItemsTask, returnsTask, returnItemsTask
+            );
 
-        try
-        {
-            var locationResponse = await SupabaseClient.From<Location>().Select("*").Get();
-            locations = locationResponse.Models ?? new List<Location>();
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching locations: {ex.Message}", Severity.Error); }
+            var allAssignments = assignmentTask.Result.Models ?? new List<JobAssignmentModel>();
+            var pmReports = pmReportTask.Result.Models ?? new List<PmReportModel>();
+            var jobs = jobsTask.Result.Models ?? new List<JobModel>();
+            var employees = employeeTask.Result.Models ?? new List<EmployeeEngineerModel>();
+            var locations = locationTask.Result.Models ?? new List<Location>();
+            var dieselPrices = dieselTask.Result.Models ?? new List<DieselPriceModel>();
 
-        try
-        {
-            var dieselResponse = await SupabaseClient.From<DieselPriceModel>().Select("*").Get();
-            dieselPrices = dieselResponse.Models ?? new List<DieselPriceModel>();
-        }
-        catch (Exception ex) { Snackbar.Add($"Error fetching diesel prices: {ex.Message}", Severity.Error); }
+            var issuances = issuancesTask.Result.Models ?? new List<StoreIssuanceModel>();
+            var issuanceItems = issuanceItemsTask.Result.Models ?? new List<StoreIssuanceItemModel>();
+            var returns = returnsTask.Result.Models ?? new List<StoreReturnModel>();
+            var returnItems = returnItemsTask.Result.Models ?? new List<StoreReturnItemModel>();
 
+            // 2. Build In-Memory Lookups for O(1) Search Speed
+            var jobDict = jobs
+                .Where(j => !string.IsNullOrWhiteSpace(j.Id))
+                .GroupBy(j => j.Id.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        // 2. DATA PIPELINE FILTERS & AGGREGATIONS
-        try
-        {
-            if (_startDate.HasValue) assignments = assignments.Where(a => a.CreatedAt >= _startDate.Value).ToList();
-            if (_endDate.HasValue) assignments = assignments.Where(a => a.CreatedAt <= _endDate.Value).ToList();
+            var pmReportLookup = pmReports
+                .Where(p => !string.IsNullOrWhiteSpace(p.JobId))
+                .ToLookup(p => p.JobId.Trim(), StringComparer.OrdinalIgnoreCase);
 
-            TotalAssignmentsProcessed = assignments.Count;
+            var employeeDict = employees.ToDictionary(e => e.Id);
+            var locationDict = locations.ToDictionary(l => l.Id);
 
-            var uniqueDates = assignments.Select(a => a.CreatedAt.Date).Distinct().OrderBy(d => d).ToList();
-            DailyLabels = uniqueDates.Select(d => d.ToString("dd MMM")).ToArray();
+            var validDieselPrices = dieselPrices
+                .Where(p => p.PriceDate.HasValue && p.DieselPrice.HasValue && p.DieselPrice > 0)
+                .ToList();
+
+            // --- Dynamic Net Spare Cost Calculation per Job (Issuances - Returns) ---
+            var netSparesCostByJob = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+            var issuanceJobMap = issuances
+                .Where(i => !string.IsNullOrWhiteSpace(i.JobId))
+                .ToDictionary(i => i.Id, i => i.JobId!.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in issuanceItems)
+            {
+                if (!string.IsNullOrWhiteSpace(item.IssuanceId) &&
+                    issuanceJobMap.TryGetValue(item.IssuanceId, out var jobId))
+                {
+                    netSparesCostByJob.TryAdd(jobId, 0);
+                    netSparesCostByJob[jobId] += item.TotalCost ?? 0;
+                }
+            }
+
+            var returnJobMap = returns
+                .Where(r => !string.IsNullOrWhiteSpace(r.JobId))
+                .ToDictionary(r => r.Id, r => r.JobId!.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in returnItems)
+            {
+                if (!string.IsNullOrWhiteSpace(item.ReturnId) &&
+                    returnJobMap.TryGetValue(item.ReturnId, out var jobId))
+                {
+                    netSparesCostByJob.TryAdd(jobId, 0);
+                    netSparesCostByJob[jobId] -= item.TotalRefund ?? 0;
+                }
+            }
+            // -------------------------------------------------------------------------
+
+            // Reset Aggregates
+            TotalCalculatedCost = 0; TotalOvertimeHours = 0; TotalPmReportsMatched = 0; TotalAssignmentsProcessed = 0;
+            TotalOvertimeCost = 0; TotalSparesCost = 0; TotalEmployeeCost = 0; TotalTravelCost = 0;
+            GridRows.Clear();
+
+            // Filter for Dashboard Date Range
+            var dashAssignments = allAssignments
+                .Where(a => a.CreatedAt >= dashStart && a.CreatedAt < dashEnd)
+                .ToList();
+
+            TotalAssignmentsProcessed = dashAssignments.Count;
+
+            var uniqueDates = dashAssignments.Select(a => a.CreatedAt.Date).Distinct().OrderBy(d => d).ToList();
+            string[] labelsDaily = uniqueDates.Select(d => d.ToString("dd MMM")).ToArray();
 
             double[] dailyOvertime = new double[uniqueDates.Count];
             double[] dailySpares = new double[uniqueDates.Count];
             double[] dailyEmployee = new double[uniqueDates.Count];
             double[] dailyTravel = new double[uniqueDates.Count];
+            double[] dailyPersonnelCount = new double[uniqueDates.Count];
+            double[] dailyOtHours = new double[uniqueDates.Count];
 
-            var dateToIndexMap = uniqueDates.Select((date, index) => new { date, index }).ToDictionary(x => x.date, x => x.index);
+            var dateToIndexMap = uniqueDates.Select((date, index) => new { date, index })
+                .ToDictionary(x => x.date, x => x.index);
 
-            double[] overtimeCosts = new double[4];
-            double[] sparesCosts = new double[4];
-            double[] employeeCosts = new double[4];
-            double[] travelCosts = new double[4];
+            double[] quarterlyOvertime = new double[4];
+            double[] quarterlySpares = new double[4];
+            double[] quarterlyEmployee = new double[4];
+            double[] quarterlyTravel = new double[4];
 
-            foreach (var assignment in assignments)
+            // 3. Process Dashboard Data
+            foreach (var assignment in dashAssignments)
             {
                 if (assignment.CreatedAt == DateTime.MinValue) continue;
 
                 int quarter = (assignment.CreatedAt.Month - 1) / 3;
                 if (quarter < 0 || quarter > 3) quarter = 0;
 
-                var gridRowItem = new AssignmentGridRow
-                {
-                    AssignmentId = assignment.Id,
-                    CreatedAt = assignment.CreatedAt
-                };
+                var gridRowItem = new AssignmentGridRow { CreatedAt = assignment.CreatedAt };
+                var cleanAssignmentJobIds = GetCleanJobIds(assignment.JobIds);
 
-                // A. Overtime Spend Parsing Engine
-                double otHours = assignment.JobOvertime ?? 0;
+                double otHours = 0;
+                double totalPartsCost = 0;
+                double totalPmCost = 0;
+                var locationIds = new HashSet<long>();
+                var jobNameList = new List<string>();
+
+                foreach (var cleanId in cleanAssignmentJobIds)
+                {
+                    if (jobDict.TryGetValue(cleanId, out var job))
+                    {
+                        otHours += job.OvertimeApproved ?? 0;
+                        if (job.LocationId.HasValue) locationIds.Add(job.LocationId.Value);
+
+                        var nameToDisplay = !string.IsNullOrWhiteSpace(job.JobName) ? job.JobName : (!string.IsNullOrWhiteSpace(job.Name) ? job.Name : cleanId);
+                        if (!jobNameList.Contains(nameToDisplay))
+                        {
+                            jobNameList.Add(nameToDisplay);
+                        }
+                    }
+
+                    if (netSparesCostByJob.TryGetValue(cleanId, out var dynamicSpareCost))
+                    {
+                        totalPartsCost += Math.Max(0, dynamicSpareCost);
+                    }
+
+                    if (pmReportLookup.Contains(cleanId))
+                    {
+                        foreach (var pm in pmReportLookup[cleanId])
+                        {
+                            totalPmCost += pm.ApproxTotalCost ?? 0;
+                            TotalPmReportsMatched++;
+                        }
+                    }
+                }
+
+                gridRowItem.JobNames = jobNameList.Count > 0 ? string.Join(", ", jobNameList) : "N/A";
+
                 TotalOvertimeHours += otHours;
                 double calculatedOtCost = otHours * HourlyOvertimeRate;
-                overtimeCosts[quarter] += calculatedOtCost;
+                quarterlyOvertime[quarter] += calculatedOtCost;
                 TotalOvertimeCost += calculatedOtCost;
-
                 gridRowItem.OvertimeHours = otHours;
                 gridRowItem.OvertimeCost = calculatedOtCost;
 
-                // B. Dynamic Employee Resource Cost Calculation (AnnualCost / 365 Daily Rate)
+                // Employee Cost Calculation
                 double calculatedEmployeeCost = 0;
                 int personnelCount = assignment.PersonnelIds?.Count ?? 0;
-
                 if (assignment.PersonnelIds != null)
                 {
                     foreach (var pIdStr in assignment.PersonnelIds)
                     {
-                        if (long.TryParse(pIdStr, out long empId))
+                        if (long.TryParse(pIdStr, out long empId) && employeeDict.TryGetValue(empId, out var emp))
                         {
-                            var emp = employees.FirstOrDefault(e => e.Id == empId);
-                            if (emp != null && emp.AnnualCost.HasValue)
-                            {
-                                // Converts annual cost to a daily tracking rate baseline
-                                calculatedEmployeeCost += (emp.AnnualCost.Value / 365.0);
-                            }
+                            if (emp.AnnualCost.HasValue) calculatedEmployeeCost += (emp.AnnualCost.Value / 365.0);
                         }
                     }
                 }
-                employeeCosts[quarter] += calculatedEmployeeCost;
+                quarterlyEmployee[quarter] += calculatedEmployeeCost;
                 TotalEmployeeCost += calculatedEmployeeCost;
-
                 gridRowItem.PersonnelCount = personnelCount;
                 gridRowItem.EmployeeCost = calculatedEmployeeCost;
 
-                // C. Travel Logistics Calculation Engine (Distance * Target Date Diesel Price)
+                // Travel Logistics Calculation
                 double calculatedTravelCost = 0;
-                var matchedLocation = locations.FirstOrDefault(l => l.Id == assignment.LocationId);
-
-                // Temporary debug trace inside the foreach loop
-                if (matchedLocation == null)
+                if (locationIds.Count > 0)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Assignment {assignment.Id} has no matching location for ID: {assignment.LocationId}");
-                }
-                else if (matchedLocation.DistanceFhqKm == null)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Location {matchedLocation.Id} has a null distance value.");
-                }
+                    double totalRoundTripDistance = 0;
+                    foreach (var locId in locationIds)
+                    {
+                        if (locationDict.TryGetValue(locId, out var loc))
+                        {
+                            totalRoundTripDistance += (loc.DistanceFhqKm ?? 0f) * 2;
+                        }
+                    }
 
-
-                if (matchedLocation != null && matchedLocation.DistanceFhqKm.HasValue)
-                {
-                    var assignmentDate = assignment.CreatedAt.Date;
-
-                    // Finds exact date match or defaults to the absolute chronologically closest date record
-                    var targetDieselRecord = dieselPrices
-                        .OrderBy(p => Math.Abs(((p.PriceDate ?? DateTime.Today) - assignmentDate).TotalDays))
-                        .FirstOrDefault();
-
-                    double fallbackOrMatchedPrice = targetDieselRecord?.DieselPrice ?? 0.0;
-                    calculatedTravelCost = matchedLocation.DistanceFhqKm.Value * fallbackOrMatchedPrice;
+                    if (totalRoundTripDistance > 0)
+                    {
+                        double dieselPrice = GetNearestDieselPrice(validDieselPrices, assignment.CreatedAt.Date);
+                        calculatedTravelCost = (totalRoundTripDistance / VehicleMileageKmPerLiter) * dieselPrice;
+                    }
                 }
 
-                travelCosts[quarter] += calculatedTravelCost;
+                quarterlyTravel[quarter] += calculatedTravelCost;
                 TotalTravelCost += calculatedTravelCost;
                 gridRowItem.TravelCost = calculatedTravelCost;
 
-                // D. Spares Component Aggregation (PmReport ApproxTotalCost + Job PartsCost)
-                double itemSparesCost = 0;
-                if (assignment.JobIds != null && assignment.JobIds.Any())
-                {
-                    foreach (var jobId in assignment.JobIds)
-                    {
-                        if (string.IsNullOrWhiteSpace(jobId)) continue;
-
-                        double jobSpecificSpares = 0;
-
-                        var matchedPm = pmReports.FirstOrDefault(p => string.Equals(p.JobId, jobId, StringComparison.OrdinalIgnoreCase));
-                        if (matchedPm != null)
-                        {
-                            jobSpecificSpares += matchedPm.ApproxTotalCost ?? 0;
-                            TotalPmReportsMatched++;
-                        }
-
-                        var matchedJob = jobs.FirstOrDefault(j => string.Equals(j.Id, jobId, StringComparison.OrdinalIgnoreCase));
-                        if (matchedJob != null)
-                        {
-                            jobSpecificSpares += matchedJob.PartsCost ?? 0;
-                        }
-
-                        itemSparesCost += jobSpecificSpares;
-                    }
-                }
-                sparesCosts[quarter] += itemSparesCost;
+                // Spares Cost Calculation
+                double itemSparesCost = totalPartsCost + totalPmCost;
+                quarterlySpares[quarter] += itemSparesCost;
                 TotalSparesCost += itemSparesCost;
                 gridRowItem.SparesCost = itemSparesCost;
 
-                // Row Total Calculation Compilation
                 gridRowItem.RowTotalCost = calculatedOtCost + calculatedEmployeeCost + calculatedTravelCost + itemSparesCost;
                 GridRows.Add(gridRowItem);
 
-                // Populate Daily Accumulator Buckets
                 if (dateToIndexMap.TryGetValue(assignment.CreatedAt.Date, out int dayIndex))
                 {
                     dailyOvertime[dayIndex] += calculatedOtCost;
                     dailyEmployee[dayIndex] += calculatedEmployeeCost;
                     dailyTravel[dayIndex] += calculatedTravelCost;
                     dailySpares[dayIndex] += itemSparesCost;
+                    dailyPersonnelCount[dayIndex] += personnelCount;
+                    dailyOtHours[dayIndex] += otHours;
                 }
             }
 
-            // 3. COMPILE CHART COMPONENT DATA SERIES ARRAYS
-            QuarterlyCostSeries = new List<ChartSeries<double>>
-            {
-                new ChartSeries<double> { Name = "Overtime Cost", Data = overtimeCosts },
-                new ChartSeries<double> { Name = "Spares Cost", Data = sparesCosts },
-                new ChartSeries<double> { Name = "Employee Cost", Data = employeeCosts },
-                new ChartSeries<double> { Name = "Travel Cost", Data = travelCosts }
-            };
-
-            DailyCostSeries = new List<ChartSeries<double>>
-            {
-                new ChartSeries<double> { Name = "Overtime Cost", Data = dailyOvertime },
-                new ChartSeries<double> { Name = "Spares Cost", Data = dailySpares },
-                new ChartSeries<double> { Name = "Employee Cost", Data = dailyEmployee },
-                new ChartSeries<double> { Name = "Travel Cost", Data = dailyTravel }
-            };
-
             TotalCalculatedCost = TotalOvertimeCost + TotalSparesCost + TotalEmployeeCost + TotalTravelCost;
-            ProportionalShareData = new double[] { TotalOvertimeCost, TotalSparesCost, TotalEmployeeCost, TotalTravelCost };
 
+            // Sort grid rows by CreatedAt descending (newest first)
+            GridRows = GridRows.OrderByDescending(x => x.CreatedAt).ToList();
 
-            var dynamicData = new List<double>();
-            var dynamicLabels = new List<string>();
-
-            if (TotalOvertimeCost > 0)
+            double[] cumulativeTotal = new double[uniqueDates.Count];
+            double running = 0;
+            for (int i = 0; i < uniqueDates.Count; i++)
             {
-                dynamicData.Add(TotalOvertimeCost);
-                dynamicLabels.Add("Overtime Spend");
-            }
-            if (TotalSparesCost > 0)
-            {
-                dynamicData.Add(TotalSparesCost);
-                dynamicLabels.Add("Spares Spend");
-            }
-            if (TotalEmployeeCost > 0)
-            {
-                dynamicData.Add(TotalEmployeeCost);
-                dynamicLabels.Add("Employee Base");
-            }
-            if (TotalTravelCost > 0)
-            {
-                dynamicData.Add(TotalTravelCost);
-                dynamicLabels.Add("Travel Logistics");
+                running += dailyOvertime[i] + dailySpares[i] + dailyEmployee[i] + dailyTravel[i];
+                cumulativeTotal[i] = running;
             }
 
-            // Re-assign the finalized total
-            TotalCalculatedCost = dynamicData.Sum();
+            // 4. Process OT Grid using pre-fetched dataset
+            ProcessOtGridData(allAssignments, otFourMonthsAgo, jobDict, employees);
 
-            // Bind the filtered arrays directly to the UI properties
-            ProportionalShareData = dynamicData.ToArray();
-            ProportionalShareLabels = dynamicLabels.ToArray();
+            var chartPayload = new
+            {
+                labelsDaily,
+                labelsQuarterly = new[] { "Q1", "Q2", "Q3", "Q4" },
+                costNames = new[] { "Overtime", "Spares", "Employee", "Travel" },
+                totals = new[] { TotalOvertimeCost, TotalSparesCost, TotalEmployeeCost, TotalTravelCost },
+                dailyOvertime,
+                dailySpares,
+                dailyEmployee,
+                dailyTravel,
+                quarterlyOvertime,
+                quarterlySpares,
+                quarterlyEmployee,
+                quarterlyTravel,
+                cumulativeTotal,
+                dailyPersonnelCount,
+                dailyOtHours
+            };
 
+            _loading = false;
+            StateHasChanged();
 
+            await Task.Delay(50);
+            if (GridRows.Any())
+            {
+                await JSRuntime.InvokeVoidAsync("costDashboard.renderAll", chartPayload);
+            }
         }
-        catch (Exception pipelineEx)
-        {
-            Snackbar.Add($"Data Processing Loop Fault: pipelineEx.Message", Severity.Error);
-        }
-
-        finally
+        catch (Exception ex)
         {
             _loading = false;
             StateHasChanged();
+
+            Console.WriteLine("===== FULL ERROR =====");
+            Console.WriteLine(ex.ToString());
+            if (ex.InnerException != null)
+            {
+                Console.WriteLine("===== INNER ERROR =====");
+                Console.WriteLine(ex.InnerException.ToString());
+            }
+
+            Snackbar.Add($"Dashboard Data Fault: {ex.Message}", Severity.Error);
         }
     }
 
-    // --- VIEW MODEL HELPER FOR THE DATA GRID ROWS JOINS ---
+    private void ProcessOtGridData(
+        List<JobAssignmentModel> allAssignments,
+        DateTime fourMonthsAgo,
+        Dictionary<string, JobModel> jobDict,
+        List<EmployeeEngineerModel> employees)
+    {
+        var filteredAssignments = allAssignments.Where(a => a.CreatedAt >= fourMonthsAgo).ToList();
+        var otLookup = new Dictionary<long, double>();
+
+        foreach (var assignment in filteredAssignments)
+        {
+            var cleanJobIds = GetCleanJobIds(assignment.JobIds);
+            double ot = 0;
+
+            foreach (var cleanId in cleanJobIds)
+            {
+                if (jobDict.TryGetValue(cleanId, out var job))
+                {
+                    ot += job.OvertimeApproved ?? 0;
+                }
+            }
+
+            if (ot > 0 && assignment.PersonnelIds != null)
+            {
+                foreach (var pIdStr in assignment.PersonnelIds)
+                {
+                    if (long.TryParse(pIdStr, out long empId))
+                    {
+                        if (!otLookup.ContainsKey(empId)) otLookup[empId] = 0;
+                        otLookup[empId] += ot;
+                    }
+                }
+            }
+        }
+
+        EmployeeOtRows = employees
+            .Where(e => otLookup.ContainsKey(e.Id))
+            .Select(e => new EngineerOtRow
+            {
+                FullName = e.FullName ?? "N/A",
+                EmpCode = e.EmpCode,
+                TotalOtHours = otLookup[e.Id]
+            })
+            .OrderByDescending(x => x.TotalOtHours)
+            .ToList();
+    }
+
+    private static double GetNearestDieselPrice(List<DieselPriceModel> validPrices, DateTime date)
+    {
+        if (validPrices.Count == 0) return 90.00;
+
+        double minDiff = double.MaxValue;
+        double bestPrice = 90.00;
+
+        foreach (var p in validPrices)
+        {
+            double diff = Math.Abs((p.PriceDate!.Value - date).TotalDays);
+            if (diff < minDiff)
+            {
+                minDiff = diff;
+                bestPrice = p.DieselPrice!.Value;
+            }
+        }
+        return bestPrice;
+    }
+
+    private static List<string> GetCleanJobIds(List<string>? rawJobIds)
+    {
+        var cleanIds = new List<string>();
+        if (rawJobIds == null) return cleanIds;
+
+        foreach (var rawId in rawJobIds)
+        {
+            if (string.IsNullOrWhiteSpace(rawId)) continue;
+            var split = rawId.Split(new[] { '[', ']', '"', '\'', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            cleanIds.AddRange(split);
+        }
+        return cleanIds;
+    }
+
     public class AssignmentGridRow
     {
-        public string AssignmentId { get; set; } = string.Empty;
+        public string JobNames { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; }
         public double OvertimeHours { get; set; }
         public double OvertimeCost { get; set; }
@@ -593,8 +674,6 @@
         public double RowTotalCost { get; set; }
     }
 
-    // --- SUPABASE ORM POSTGREST DATA MODELS MAPPINGS ---
-
     [Table("job_assignments")]
     public class JobAssignmentModel : BaseModel
     {
@@ -603,9 +682,6 @@
         [Column("job_ids")] public List<string>? JobIds { get; set; }
         [Column("personnel_ids")] public List<string>? PersonnelIds { get; set; }
         [Column("job_overtime")] public double? JobOvertime { get; set; }
-
-        // Added field helper to map travel distances cleanly
-        [Column("location_id")] public long? LocationId { get; set; }
     }
 
     [Table("locations")]
@@ -634,7 +710,11 @@
     public class JobModel : BaseModel
     {
         [PrimaryKey("id", false)] public string Id { get; set; } = string.Empty;
-        [Column("parts_cost")] public double? PartsCost { get; set; }
+        [Column("job_name")] public string? JobName { get; set; }
+        [Column("name")] public string? Name { get; set; }
+        [Column("job_spare_cost")] public double? PartsCost { get; set; }
+        [Column("location_id")] public long? LocationId { get; set; }
+        [Column("overtime_approved")] public double? OvertimeApproved { get; set; }
     }
 
     [Table("diesel_prices")]
@@ -663,5 +743,35 @@
         [Column("created_at")] public DateTime? CreatedAt { get; set; }
         [Column("annual_cost")] public long? AnnualCost { get; set; }
         [Column("team_group")] public int? TeamGroup { get; set; }
+    }
+
+    [Table("store_material_issuances")]
+    public class StoreIssuanceModel : BaseModel
+    {
+        [PrimaryKey("id", false)] public string Id { get; set; } = string.Empty;
+        [Column("job_id")] public string? JobId { get; set; }
+    }
+
+    [Table("store_material_issuance_items")]
+    public class StoreIssuanceItemModel : BaseModel
+    {
+        [PrimaryKey("id", false)] public long Id { get; set; }
+        [Column("issuance_id")] public string IssuanceId { get; set; } = string.Empty;
+        [Column("total_cost")] public double? TotalCost { get; set; }
+    }
+
+    [Table("store_material_returns")]
+    public class StoreReturnModel : BaseModel
+    {
+        [PrimaryKey("id", false)] public string Id { get; set; } = string.Empty;
+        [Column("job_id")] public string? JobId { get; set; }
+    }
+
+    [Table("store_material_return_items")]
+    public class StoreReturnItemModel : BaseModel
+    {
+        [PrimaryKey("id", false)] public long Id { get; set; }
+        [Column("return_id")] public string ReturnId { get; set; } = string.Empty;
+        [Column("total_refund")] public double? TotalRefund { get; set; }
     }
 }
